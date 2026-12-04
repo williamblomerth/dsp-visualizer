@@ -1,10 +1,13 @@
+import io
 import numpy as np
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
+import scipy
 import scipy.signal as signal
-from nicegui import ui
+from scipy.io import savemat, loadmat
+from nicegui import events, ui
 
-N = 32  # Signal length (number of samples / DFT bins)
+N = 8  # Signal length (number of samples / DFT bins)
 
 # Central Reactive State
 state = {
@@ -16,10 +19,12 @@ state = {
     'edit_val': 1.0,        # Target amplitude/magnitude when clicking Time/Freq plots
 }
 
+signal_dir = './signals/saved_signal.mat'  # Default signal directory for load/save
 
 # ---------------------------------------------------------------------------
 # Bidirectional Math Engine
 # ---------------------------------------------------------------------------
+
 
 def sync_from_time():
     """Time x[n] -> Frequency X[k] and Z-Domain (FIR zeros)."""
@@ -67,6 +72,7 @@ def sync_from_freq(X_shifted):
 # ---------------------------------------------------------------------------
 # Plot Builders
 # ---------------------------------------------------------------------------
+
 
 def build_time_fig():
     n = np.arange(N)
@@ -189,6 +195,7 @@ def build_freq_fig():
 # Event Handlers
 # ---------------------------------------------------------------------------
 
+
 def on_time_click(e):
     points = e.args.get('points', [])
     if not points:
@@ -255,6 +262,35 @@ def apply_preset(name: str):
     sync_from_time()
 
 
+def save_signal():
+
+    savemat(signal_dir, state)
+
+    ui.notify('Signal saved.')
+
+
+async def load_signal(e: events.UploadEventArguments):
+    if not e.file.name.lower().endswith('.mat'):
+        ui.notify('Please upload a valid .mat file', type='negative')
+        return
+
+    raw_bytes = await e.file.read()
+    mat_data = scipy.io.loadmat(io.BytesIO(raw_bytes))
+
+    variables = [k for k in mat_data.keys() if not k.startswith('__')]
+
+    first_var_name = variables[0]
+
+    x = np.asarray(mat_data[first_var_name]).reshape(-1)
+    if x.size != N:
+        x = x[0:N]
+
+    state['x'] = np.real(x)
+    sync_from_time()
+
+    ui.notify(f'Loaded {e.file.name}')
+
+
 def clear_z():
     state['poles'] = np.array([], dtype=complex)
     state['zeros'] = np.array([], dtype=complex)
@@ -270,6 +306,7 @@ ui.page_title('Interactive DSP Visualizer')
 with ui.header().classes('bg-slate-800 text-white items-center justify-between px-6'):
     ui.label('Interactive Discrete Signal Visualizer (Time • Z-Domain • DFT)').classes('text-lg font-bold')
     with ui.row().classes('items-center gap-2'):
+        ui.button('Save Signal', on_click=lambda: save_signal()).props('dense flat color=blue')
         ui.label('Presets:').classes('text-sm text-slate-300')
         ui.button('Impulse', on_click=lambda: apply_preset('impulse')).props('dense flat color=white')
         ui.button('Cosine', on_click=lambda: apply_preset('cosine')).props('dense flat color=white')
@@ -307,6 +344,8 @@ with ui.row().classes('w-full no-wrap gap-4 p-4'):
         freq_plot.on('plotly_click', on_freq_click)
         ui.label('Hermitian symmetry is auto-enforced to keep x[n] real.').classes('text-xs text-gray-400 italic')
 
+ui.upload(on_upload=load_signal).props('accept=.mat').classes('max-w-full')
+
 
 def refresh_plots():
     time_plot.update_figure(build_time_fig())
@@ -315,6 +354,6 @@ def refresh_plots():
 
 
 # Initialize with a damped cosine wave
-apply_preset('damped')
+apply_preset('impulse')
 
 ui.run(port=8080)
