@@ -7,7 +7,7 @@ import scipy.signal as signal
 from scipy.io import savemat, loadmat
 from nicegui import events, ui
 
-N = 8  # Signal length (number of samples / DFT bins)
+N = 512  # Signal length (number of samples / DFT bins)
 
 # Central Reactive State
 state = {
@@ -280,12 +280,23 @@ async def load_signal(e: events.UploadEventArguments):
     variables = [k for k in mat_data.keys() if not k.startswith('__')]
 
     first_var_name = variables[0]
+    raw = mat_data[first_var_name]
 
-    x = np.asarray(mat_data[first_var_name]).reshape(-1)
-    if x.size != N:
-        x = x[0:N]
+    # Unwrap a 1×1 MATLAB cell array
+    if isinstance(raw, np.ndarray) and raw.dtype == object and raw.size == 1:
+        raw = raw.item()
 
-    state['x'] = np.real(x)
+    data = np.asarray(raw)
+    if data.ndim != 2 or data.shape[1] < 2:
+        ui.notify("Expected a time column and a signal column", type="negative")
+        return
+
+    x = np.real(data[:, 1])  # discard time; keep signal values
+    if x.size < N:
+        ui.notify(f"Expected at least {N} signal samples, got {x.size}", type="negative")
+        return
+
+    state['x'] = x[:N]
     sync_from_time()
 
     ui.notify(f'Loaded {e.file.name}')
